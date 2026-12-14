@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { verifyHandler } from "./routes/verify.js";
 
 const app = new Hono();
 
@@ -10,5 +11,11 @@ const welcomeStrings = [
 app.get("/", (c) => {
   return c.text(welcomeStrings.join("\n\n"));
 });
+
+const secretPath = process.env.ARGON2_PATH?.replace(/^\/+|\/+$/g, "");
+
+if (secretPath) {
+  app.post(`/${secretPath}`, verifyHandler);
+}
 
 export default app;
