@@ -1,3 +1,4 @@
+# Native modules that need their postinstall build scripts to run under pnpm.
 allowBuilds:
   argon2: true
   esbuild: true
