@@ -2,12 +2,13 @@
   "name": "Mizuki-auth",
   "type": "module",
   "dependencies": {
+    "@upstash/redis": "^1.41.1",
     "argon2": "^0.45.3",
     "hono": "^5.0.2"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@hono/cli": "^1.0.0",
+    "@hono/cli": "^1.0.1",
     "@types/node": "^26.6.12",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.2.0",
