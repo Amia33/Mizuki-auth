@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { verifyHandler } from "./routes/verify.js";
+import { createVerifyHandler } from "./routes/verify.js";
 
 const app = new Hono();
 
@@ -13,9 +13,11 @@ app.get("/", (c) => {
 });
 
 const secretPath = process.env.ARGON2_PATH?.replace(/^\/+|\/+$/g, "");
+const hmacKey = process.env.ARGON2_HMAC_KEY;
+const pepper = process.env.ARGON2_SECRET;
 
-if (secretPath) {
-  app.post(`/${secretPath}`, verifyHandler);
+if (secretPath && hmacKey && pepper) {
+  app.post(`/${secretPath}`, createVerifyHandler({ hmacKey, pepper }));
 }
 
 export default app;
