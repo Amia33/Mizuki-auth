@@ -9,18 +9,21 @@ Following is the template's original README content.
 
 Environment variables (Vercel Project Settings → Environment Variables):
 
-| Variable          | Required | Purpose                                            |
-| ----------------- | -------- | -------------------------------------------------- |
-| `ARGON2_PATH`     | yes      | Secret path segment, for example `verify-a1b2c3d4` |
-| `ARGON2_SECRET`   | yes      | Argon2 pepper used when the hash was generated     |
-| `ARGON2_HMAC_KEY` | yes      | Shared key used to sign requests from the Worker   |
+| Variable            | Required | Purpose                                                                            |
+| ------------------- | -------- | ---------------------------------------------------------------------------------- |
+| `ARGON2_PATH`       | yes      | Secret path segment, lowercase `a-z` and `0-9` only (for example `verifya1b2c3d4`) |
+| `ARGON2_SECRET`     | yes      | Argon2 pepper used when the hash was generated, 64 hex characters                  |
+| `ARGON2_HMAC_KEY`   | yes      | Shared key used to sign requests from the Worker, 64 hex characters                |
+| `KV_REST_API_URL`   | yes      | Upstash Redis REST URL from the Vercel integration                                 |
+| `KV_REST_API_TOKEN` | yes      | Upstash Redis REST token from the Vercel integration                               |
 
-The app exposes only `GET /` and `POST /${ARGON2_PATH}`. If any of
-`ARGON2_PATH`, `ARGON2_SECRET`, or `ARGON2_HMAC_KEY` is unset, only `GET /` is
-registered and the verify route does not exist. If [Deployment
+The app validates all of these at startup and throws if one is missing or
+malformed, so a bad deploy fails loudly instead of silently dropping the route.
+It exposes only `GET /` and `POST /${ARGON2_PATH}`. If [Deployment
 Protection](https://vercel.com/docs/deployment-protection) is enabled, configure
 its bypass at the Vercel level; the app does not read
-`x-vercel-protection-bypass`.
+`x-vercel-protection-bypass`. Both the HMAC key and the pepper are used as UTF-8
+strings (64 ASCII bytes), not decoded from hex — keep both sides identical.
 
 Generate the secrets locally, then paste them into the Vercel dashboard:
 
@@ -33,15 +36,19 @@ openssl rand -hex 32
 openssl rand -hex 16
 ```
 
-The Worker signs `<timestamp>.<sha256-hex-of-body>` with HMAC-SHA-256 and sends
-`<timestamp>.<hmac-hex>` in `CfVercel-Sig`. Timestamps outside ±30 seconds are
-rejected.
+The Worker signs `<timestamp>.<nonce>.<sha256-hex-of-body>` with HMAC-SHA-256 and
+sends `<timestamp>.<nonce>.<hmac-hex>` in `CfVercel-Sig`. `nonce` is 16 random
+bytes as 32 lowercase hex characters. Timestamps older than 30 seconds or more
+than 5 seconds in the future are rejected, and each nonce is accepted once
+(stored in Upstash Redis for 60 seconds), so replayed requests return `401`.
 
 ```ts
-const body = JSON.stringify({ user_input: password, desired_hash: storedHash });
-const timestamp = String(Math.floor(Date.now() / 1000));
 const toHex = (bytes: Uint8Array) =>
   [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+const body = JSON.stringify({ user_input: password, desired_hash: storedHash });
+const timestamp = String(Math.floor(Date.now() / 1000));
+const nonce = toHex(crypto.getRandomValues(new Uint8Array(16)));
 
 const bodyDigest = toHex(
   new Uint8Array(
@@ -60,7 +67,7 @@ const mac = toHex(
     await crypto.subtle.sign(
       "HMAC",
       key,
-      new TextEncoder().encode(`${timestamp}.${bodyDigest}`),
+      new TextEncoder().encode(`${timestamp}.${nonce}.${bodyDigest}`),
     ),
   ),
 );
@@ -71,7 +78,7 @@ const res = await fetch(`${VERCEL_ORIGIN}/${env.ARGON2_PATH}`, {
   headers: {
     "content-type": "application/json",
     "x-vercel-protection-bypass": env.VERCEL_AUTOMATION_BYPASS_SECRET,
-    "CfVercel-Sig": `${timestamp}.${mac}`,
+    "CfVercel-Sig": `${timestamp}.${nonce}.${mac}`,
   },
   body,
 });
@@ -93,22 +100,31 @@ const desired_hash = await hash(password, {
 });
 ```
 
-`user_input` may only contain `A-Z`, `a-z`, `0-9`, and `!@#$%^&*`. Hashes that
-do not use the recommended parameters (`m=19456`, `t=2`, `p=1`) return
-`{ success: false }` without being verified.
+`user_input` may only contain `A-Z`, `a-z`, `0-9`, and `!@#$%^&*` and may be at
+most 128 characters. Request bodies are capped at 1 KiB.
 
 - `200 { success: true }` — password matches.
-- `200 { success: false }` — password does not match, or the hash does not use
-  the recommended parameters.
-- `400` — invalid JSON, body shape, password characters, or hash format.
-- `401` — missing, malformed, or expired `CfVercel-Sig` signature.
-- `404` — any path or method other than `GET /` and `POST /${ARGON2_PATH}`,
-  including when the `ARGON2_*` variables are not configured.
+- `200 { success: false }` — password does not match. No `error` field is set.
+- `400 { success: false, error: "bad_request" }` — invalid JSON, body shape,
+  password characters, or hash format.
+- `401 { success: false, error: "unauthorized" }` — missing, malformed, stale,
+  future-dated, tampered, or replayed `CfVercel-Sig` signature.
+- `413 { success: false, error: "payload_too_large" }` — body exceeds 1 KiB.
+- `415 { success: false, error: "unsupported_media_type" }` — content type is
+  not `application/json`.
+- `500 { success: false, error: "unsupported_hash" }` — the hash does not use
+  `m=19456`, `t=2`, `p=1`; it is not verified.
+- `500 { success: false, error: "verify_failed" }` — Argon2 threw.
+- `500 { success: false, error: "internal" }` — the Upstash nonce store is
+  unavailable (the endpoint fails closed).
+- `404` — any path or method other than `GET /` and `POST /${ARGON2_PATH}`.
 
 ## Test production
 
 `scripts/test-production.mjs` signs real requests and checks the success,
-wrong-password, tampered-signature, expired-timestamp, and missing-header cases.
+wrong-password, tampered-signature, expired/future timestamp, missing-header,
+nonce-replay, oversized-body, content-type, malformed-JSON, and
+unsupported-hash cases.
 
 Fill in the `CONFIG` block at the top of the script (secrets stay in the file
 instead of your shell environment), then run:
@@ -120,7 +136,7 @@ pnpm test:prod
 ```js
 const CONFIG = {
   VERCEL_ORIGIN: "https://your-project.vercel.app",
-  ARGON2_PATH: "verify-a1b2c3d4",
+  ARGON2_PATH: "verifya1b2c3d4",
   ARGON2_HMAC_KEY: "<64-hex>",
   ARGON2_SECRET: "<64-hex>",
   VERCEL_AUTOMATION_BYPASS_SECRET: "",
