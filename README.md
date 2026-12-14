@@ -12,8 +12,8 @@ Environment variables (Vercel Project Settings → Environment Variables):
 | Variable            | Required | Purpose                                                                            |
 | ------------------- | -------- | ---------------------------------------------------------------------------------- |
 | `ARGON2_PATH`       | yes      | Secret path segment, lowercase `a-z` and `0-9` only (for example `verifya1b2c3d4`) |
-| `ARGON2_SECRET`     | yes      | Argon2 pepper used when the hash was generated, 64 hex characters                  |
-| `ARGON2_HMAC_KEY`   | yes      | Shared key used to sign requests from the Worker, 64 hex characters                |
+| `ARGON2_SECRET`     | yes      | Argon2 pepper used when the hash was generated, 64 lowercase hex characters        |
+| `ARGON2_HMAC_KEY`   | yes      | Shared key used to sign requests from the Worker, 64 lowercase hex characters      |
 | `KV_REST_API_URL`   | yes      | Upstash Redis REST URL from the Vercel integration                                 |
 | `KV_REST_API_TOKEN` | yes      | Upstash Redis REST token from the Vercel integration                               |
 
@@ -76,7 +76,7 @@ const res = await fetch(`${VERCEL_ORIGIN}/${env.ARGON2_PATH}`, {
   method: "POST",
   redirect: "manual",
   headers: {
-    "content-type": "application/json",
+    "content-type": "application/json; charset=utf-8",
     "x-vercel-protection-bypass": env.VERCEL_AUTOMATION_BYPASS_SECRET,
     "CfVercel-Sig": `${timestamp}.${nonce}.${mac}`,
   },
@@ -111,8 +111,8 @@ most 128 characters. Request bodies are capped at 1 KiB.
   future-dated, tampered, or replayed `CfVercel-Sig` signature.
 - `413 { success: false, error: "payload_too_large" }` — body exceeds 1 KiB.
 - `415 { success: false, error: "unsupported_media_type" }` — content type is
-  not `application/json`.
-- `500 { success: false, error: "unsupported_hash" }` — the hash does not use
+  not exactly `application/json; charset=utf-8`.
+- `400 { success: false, error: "unsupported_hash" }` — the hash does not use
   `m=19456`, `t=2`, `p=1`; it is not verified.
 - `500 { success: false, error: "verify_failed" }` — Argon2 threw.
 - `500 { success: false, error: "internal" }` — the Upstash nonce store is
