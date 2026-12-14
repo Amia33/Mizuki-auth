@@ -1,3 +1,4 @@
+// Shape and value checks for the verify request body (`user_input`, `desired_hash`).
 const USER_INPUT_PATTERN = /^[A-Za-z0-9!@#$%^&*]+$/;
 const MAX_PASSWORD_LENGTH = 128;
 const MAX_HASH_LENGTH = 512;

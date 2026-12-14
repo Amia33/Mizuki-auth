@@ -1,3 +1,5 @@
+// Entrypoint: validates the required environment variables at startup, then wires
+// the health route, the secret verify route, the body limit, and the 404 handler.
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { bodyLimit } from "hono/body-limit";

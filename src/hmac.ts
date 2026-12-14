@@ -1,3 +1,5 @@
+// Parses and verifies the `CfVercel-Sig` header, formatted as
+// `<timestamp>.<nonce>.<hmac-sha256-hex>`, within a bounded clock-skew window.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 
 export const SIGNATURE_HEADER = "CfVercel-Sig";

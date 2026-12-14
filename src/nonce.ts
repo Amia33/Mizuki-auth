@@ -1,3 +1,5 @@
+// Upstash Redis nonce store. `SET NX EX` accepts each nonce once; a store that
+// errors or times out propagates the error so the verify route can fail closed.
 import { Redis } from "@upstash/redis";
 
 export const NONCE_TTL_SECONDS = 60;

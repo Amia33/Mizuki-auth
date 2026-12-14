@@ -1,3 +1,5 @@
+// POST /${ARGON2_PATH}: validates the content type, verifies the request signature,
+// consumes the nonce, parses the payload, and checks the password with Argon2.
 import type { Context, Handler } from "hono";
 import { usesRecommendedParams, verifyPassword } from "../argon2.js";
 import { SIGNATURE_HEADER, verifyRequestSignature } from "../hmac.js";

@@ -1,3 +1,4 @@
+// Argon2id parameters shared by verification and the "recommended params" check.
 import { argon2id, needsRehash, verify } from "argon2";
 
 export const ARGON2_OPTIONS = {
