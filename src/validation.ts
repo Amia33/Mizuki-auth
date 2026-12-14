@@ -1,5 +1,5 @@
 const USER_INPUT_PATTERN = /^[A-Za-z0-9!@#$%^&*]+$/;
-const MAX_PASSWORD_BYTES = 1024;
+const MAX_PASSWORD_LENGTH = 128;
 const MAX_HASH_LENGTH = 512;
 
 export type VerifyPayload = {
@@ -25,7 +25,7 @@ export const parseVerifyPayload = (payload: unknown): VerifyPayload | null => {
 
   if (
     userInput.length === 0 ||
-    Buffer.byteLength(userInput, "utf8") > MAX_PASSWORD_BYTES ||
+    userInput.length > MAX_PASSWORD_LENGTH ||
     !USER_INPUT_PATTERN.test(userInput) ||
     desiredHash.length > MAX_HASH_LENGTH ||
     !desiredHash.startsWith("$argon2id$")

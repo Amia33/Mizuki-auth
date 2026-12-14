@@ -1,50 +1,90 @@
 import type { Context, Handler } from "hono";
 import { usesRecommendedParams, verifyPassword } from "../argon2.js";
 import { SIGNATURE_HEADER, verifyRequestSignature } from "../hmac.js";
+import type { NonceStore } from "../nonce.js";
 import { parseVerifyPayload } from "../validation.js";
+
+type ErrorCode =
+  | "unauthorized"
+  | "bad_request"
+  | "unsupported_media_type"
+  | "unsupported_hash"
+  | "verify_failed"
+  | "internal";
 
 type VerifyHandlerOptions = {
   hmacKey: string;
   pepper: string;
+  nonces: NonceStore;
 };
 
 const respond = (
   c: Context,
-  success: boolean,
-  status: 200 | 400 | 401 = 200,
+  body: { success: boolean; error?: ErrorCode },
+  status: 200 | 400 | 401 | 415 | 500 = 200,
 ) => {
   c.header("Cache-Control", "no-store");
-  return c.json({ success }, status);
+  return c.json(body, status);
 };
 
 export const createVerifyHandler =
-  ({ hmacKey, pepper }: VerifyHandlerOptions): Handler =>
+  ({ hmacKey, pepper, nonces }: VerifyHandlerOptions): Handler =>
   async (c) => {
+    const contentType = c.req.header("content-type")?.toLowerCase();
+
+    if (!contentType?.startsWith("application/json")) {
+      return respond(
+        c,
+        { success: false, error: "unsupported_media_type" },
+        415,
+      );
+    }
+
     const rawBody = await c.req.text();
 
-    if (
-      !verifyRequestSignature(c.req.header(SIGNATURE_HEADER), rawBody, hmacKey)
-    ) {
-      return respond(c, false, 401);
+    const signature = verifyRequestSignature(
+      c.req.header(SIGNATURE_HEADER),
+      rawBody,
+      hmacKey,
+    );
+
+    if (!signature) {
+      return respond(c, { success: false, error: "unauthorized" }, 401);
+    }
+
+    let fresh: boolean;
+    try {
+      fresh = await nonces.consume(signature.nonce);
+    } catch (error) {
+      console.error(
+        "nonce store unavailable:",
+        error instanceof Error ? error.message : error,
+      );
+      return respond(c, { success: false, error: "internal" }, 500);
+    }
+
+    if (!fresh) {
+      console.error("replayed nonce:", signature.nonce);
+      return respond(c, { success: false, error: "unauthorized" }, 401);
     }
 
     let payload: unknown;
     try {
       payload = JSON.parse(rawBody);
     } catch {
-      return respond(c, false, 400);
+      return respond(c, { success: false, error: "bad_request" }, 400);
     }
 
     const parsed = parseVerifyPayload(payload);
     if (!parsed) {
-      return respond(c, false, 400);
+      return respond(c, { success: false, error: "bad_request" }, 400);
     }
 
     if (!usesRecommendedParams(parsed.desiredHash)) {
-      return respond(c, false);
+      return respond(c, { success: false, error: "unsupported_hash" }, 500);
     }
 
-    let success = false;
+    let success: boolean;
     try {
       success = await verifyPassword(
         parsed.userInput,
@@ -56,7 +96,8 @@ export const createVerifyHandler =
         "argon2 verify failed:",
         error instanceof Error ? error.message : error,
       );
+      return respond(c, { success: false, error: "verify_failed" }, 500);
     }
 
-    return respond(c, success);
+    return respond(c, success ? { success: true } : { success: false });
   };
