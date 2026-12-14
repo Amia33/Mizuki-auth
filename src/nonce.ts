@@ -1,13 +1,20 @@
 import { Redis } from "@upstash/redis";
 
 export const NONCE_TTL_SECONDS = 60;
+export const UPSTASH_TIMEOUT_MS = 3000;
+export const UPSTASH_MAX_RETRIES = 1;
 
 export type NonceStore = {
   consume: (nonce: string) => Promise<boolean>;
 };
 
 export const createNonceStore = (url: string, token: string): NonceStore => {
-  const redis = new Redis({ url, token });
+  const redis = new Redis({
+    url,
+    token,
+    retry: { retries: UPSTASH_MAX_RETRIES, backoff: () => 100 },
+    signal: () => AbortSignal.timeout(UPSTASH_TIMEOUT_MS),
+  });
 
   return {
     consume: async (nonce) => {

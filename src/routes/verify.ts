@@ -18,6 +18,8 @@ type VerifyHandlerOptions = {
   nonces: NonceStore;
 };
 
+const EXPECTED_CONTENT_TYPE = "application/json; charset=utf-8";
+
 const respond = (
   c: Context,
   body: { success: boolean; error?: ErrorCode },
@@ -32,7 +34,7 @@ export const createVerifyHandler =
   async (c) => {
     const contentType = c.req.header("content-type")?.toLowerCase();
 
-    if (!contentType?.startsWith("application/json")) {
+    if (contentType !== EXPECTED_CONTENT_TYPE) {
       return respond(
         c,
         { success: false, error: "unsupported_media_type" },
@@ -81,7 +83,7 @@ export const createVerifyHandler =
     }
 
     if (!usesRecommendedParams(parsed.desiredHash)) {
-      return respond(c, { success: false, error: "unsupported_hash" }, 500);
+      return respond(c, { success: false, error: "unsupported_hash" }, 400);
     }
 
     let success: boolean;

@@ -36,8 +36,10 @@ for (const [name, value] of [
   ["ARGON2_HMAC_KEY", hmacKey],
   ["ARGON2_SECRET", pepper],
 ] as const) {
-  if (!/^[0-9a-f]{64}$/i.test(value)) {
-    throw new Error(`${name} must be 64 hex characters (openssl rand -hex 32)`);
+  if (!/^[0-9a-f]{64}$/.test(value)) {
+    throw new Error(
+      `${name} must be 64 lowercase hex characters (openssl rand -hex 32)`,
+    );
   }
 }
 
@@ -54,7 +56,13 @@ const welcomeStrings = [
 ];
 
 app.get("/", (c) => {
+  c.header("Cache-Control", "no-store");
   return c.text(welcomeStrings.join("\n\n"));
+});
+
+app.notFound((c) => {
+  c.header("Cache-Control", "no-store");
+  return c.text("404 Not Found", 404);
 });
 
 const onPayloadTooLarge = (c: Context) => {
