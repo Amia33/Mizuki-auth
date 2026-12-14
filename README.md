@@ -1,11 +1,13 @@
 # Mizuki-auth
 
-Argon2 verification helper for Mizuki-blog  
-Following is the template's original README content.
+Argon2 verification helper for Mizuki-blog. A [Hono](https://hono.dev) app
+deployed to Vercel that exposes a single verification endpoint, `POST
+/${ARGON2_PATH}`, and a plain `GET /` health page.
 
 ## Argon2 verify endpoint
 
-`POST /${ARGON2_PATH}` verifies a password hash without exposing the route name.
+`POST /${ARGON2_PATH}` verifies a password against a stored hash without
+exposing the route name.
 
 Environment variables (Vercel Project Settings → Environment Variables):
 
@@ -119,65 +121,21 @@ most 128 characters. Request bodies are capped at 1 KiB.
   unavailable (the endpoint fails closed).
 - `404` — any path or method other than `GET /` and `POST /${ARGON2_PATH}`.
 
-## Test production
+## Development
 
-`scripts/test-production.mjs` signs real requests and checks the success,
-wrong-password, tampered-signature, expired/future timestamp, missing-header,
-nonce-replay, oversized-body, content-type, malformed-JSON, and
-unsupported-hash cases.
-
-Fill in the `CONFIG` block at the top of the script (secrets stay in the file
-instead of your shell environment), then run:
+This project uses pnpm.
 
 ```sh
-pnpm test:prod
+pnpm install
+vc dev     # local server (needs the Vercel CLI)
+vc build   # build locally
+vc deploy  # deploy
 ```
 
-```js
-const CONFIG = {
-  VERCEL_ORIGIN: "https://your-project.vercel.app",
-  ARGON2_PATH: "verifya1b2c3d4",
-  ARGON2_HMAC_KEY: "<64-hex>",
-  ARGON2_SECRET: "<64-hex>",
-  VERCEL_AUTOMATION_BYPASS_SECRET: "",
-  TEST_PASSWORD: "TestPassword1!",
-  TEST_WRONG_PASSWORD: "WrongPassword1!",
-  TEST_HASH: "",
-};
-```
+Type-check, lint, and formatting use `pnpm exec`:
 
-Set `TEST_HASH` instead of `ARGON2_SECRET` to use a precomputed hash, and
-`TEST_PASSWORD`/`TEST_WRONG_PASSWORD` to change the test credentials (the
-password charset must match the rules above). Do not commit a filled-in
-`CONFIG`.
-
-## Template README
-
-Prerequisites:
-
-- [Vercel CLI](https://vercel.com/docs/cli) installed globally
-
-To develop locally:
-
-```
-npm install
-vc dev
-```
-
-```
-open http://localhost:3000
-```
-
-To build locally:
-
-```
-npm install
-vc build
-```
-
-To deploy:
-
-```
-npm install
-vc deploy
+```sh
+pnpm exec tsc --noEmit
+pnpm exec eslint .
+pnpm exec prettier --check .
 ```

@@ -1,18 +1,33 @@
 # AGENTS.md
 
-A [Hono](https://hono.dev) app deployed to Vercel. The Hono app is `src/index.ts` (default export); Vercel runs it as the function.
+A [Hono](https://hono.dev) app deployed to Vercel. `src/index.ts` is the Hono app (default export); Vercel runs it as the function.
+
+## Files
+
+- `src/index.ts` — validates required env vars, mounts `GET /` and `POST /${ARGON2_PATH}`, applies the body limit and 404 handler.
+- `src/routes/verify.ts` — the verify handler: content type, signature, nonce, payload, hash params, Argon2.
+- `src/hmac.ts` — parses and verifies the `CfVercel-Sig` HMAC-SHA-256 header, including the clock-skew window.
+- `src/nonce.ts` — Upstash Redis nonce store (`SET NX EX`); unavailable store fails closed.
+- `src/validation.ts` — request payload shape plus password/hash rules.
+- `src/argon2.ts` — Argon2id options, recommended-params check, and password verification.
 
 ## Run
 
-The commands below are written for npm. If the project has a `pnpm-lock.yaml`, `yarn.lock`, or `bun.lock`, use that package manager instead.
+This project uses pnpm (`pnpm-lock.yaml`). The only `package.json` script is `prepare` (`husky`), so run tooling through `pnpm exec`:
 
-- `npm install`
+- `pnpm install`
+- `pnpm exec tsc --noEmit` type-checks.
+- `pnpm exec eslint .` lints.
+- `pnpm exec prettier --check .` checks formatting.
 - `vc dev` starts the local server (needs the Vercel CLI). It is for humans; do not start it to check your work.
+- `vc build` builds locally.
 - `vc deploy` deploys.
+
+Commits run `pnpm lint-staged` (eslint + prettier on staged files) via the Husky `pre-commit` hook.
 
 ## Hono CLI
 
-Run `npx hono --help` first, and use the CLI instead of a dev server.
+Run `pnpm exec hono --help` first, and use the CLI instead of a dev server.
 
 ## Docs
 
