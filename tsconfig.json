@@ -7,8 +7,9 @@
     "types": ["node"],
     "jsx": "react-jsx",
     "jsxImportSource": "hono/jsx",
-    "rootDir": "./src",
+    "rootDir": ".",
     "outDir": "./dist"
   },
+  "include": ["src", "scripts"],
   "exclude": ["node_modules"]
 }

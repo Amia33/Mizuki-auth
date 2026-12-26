@@ -1,14 +1,8 @@
-import { Hono } from "hono";
+import { createApp } from "./app.js";
+import { readConfig } from "./config.js";
+import { createUpstashStore } from "./store.js";
 
-const app = new Hono();
+const config = readConfig(process.env);
+const store = createUpstashStore(process.env);
 
-const welcomeStrings = [
-  "Hello Hono!",
-  "To learn more about Hono on Vercel, visit https://vercel.com/docs/frameworks/backend/hono",
-];
-
-app.get("/", (c) => {
-  return c.text(welcomeStrings.join("\n\n"));
-});
-
-export default app;
+export default createApp(config, store);
