@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { serve } from "@hono/node-server";
-import { createApp } from "../src/app.js";
+import { createApp } from "../src/hono-app.js";
 import { readConfig } from "../src/config.js";
 import { createMemoryStore } from "../src/store.js";
 

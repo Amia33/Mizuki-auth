@@ -121,9 +121,11 @@ function parsePayload(
   return { ok: true, payload: { slug, password, passwordHash, clientIp } };
 }
 
-export function createApp(config: VerifierConfig, store: VerifyStore): Hono {
-  const app = new Hono();
-
+export function createApp(
+  config: VerifierConfig,
+  store: VerifyStore,
+  app: Hono = new Hono(),
+): Hono {
   app.get("/", () => jsonResponse(200, { ok: true }));
 
   app.post(

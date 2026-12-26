@@ -10,7 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
-import { createApp } from "../app.js";
+import { createApp } from "../hono-app.js";
 import { validatePasswordHash } from "../argon2.js";
 import { MAX_BODY_BYTES, type VerifierConfig } from "../config.js";
 import { buildCanonicalString, computeSignature } from "../crypto.js";
