@@ -1,14 +1,14 @@
+import { existsSync } from "node:fs";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { hash as argon2Hash } from "argon2";
 
-// Copy values into this block, run `pnpm test:e2e`, then restore it to blank.
-// Local:      baseUrl "http://localhost:3000", verifyHost "localhost:3000",
-//             protectionBypass "" (run `pnpm dev` first).
-// Production: baseUrl "https://<domain>", verifyHost "<domain>",
-//             protectionBypass = Vercel Protection Bypass secret.
-// Note: the E2E run consumes requests against the verifier's per-IP/global
-// rate limits, so wait a minute between repeated runs or set
-// skipRateLimitTest to skip the deliberate limit-tripping case.
+const E2E_ENV_FILE = ".env.e2e";
+if (existsSync(E2E_ENV_FILE)) {
+  process.loadEnvFile(E2E_ENV_FILE);
+}
+
+// Legacy block kept only to detect values pasted into the tracked script.
+// Leave it blank: put E2E_* values in .env.e2e (gitignored) or CI env vars.
 const E2E_CONFIG = {
   baseUrl: "",
   verifyPath: "",
@@ -20,46 +20,76 @@ const E2E_CONFIG = {
   skipRateLimitTest: false,
 };
 
-const REQUIRED_KEYS = [
-  "baseUrl",
-  "verifyPath",
-  "verifyHost",
-  "authHmacSecret",
-  "argon2Pepper",
-  "testPassword",
-] as const;
-
-const missingKeys = REQUIRED_KEYS.filter(
-  (key) => E2E_CONFIG[key].trim() === "",
+const legacyHasValues = Object.values(E2E_CONFIG).some((value) =>
+  typeof value === "string" ? value.trim() !== "" : value,
 );
-if (missingKeys.length > 0) {
+if (legacyHasValues) {
   console.error(
-    `E2E_CONFIG is missing values for: ${missingKeys.join(", ")}. Fill the block at the top of scripts/e2e.ts, run, then restore it.`,
+    "Legacy E2E_CONFIG block contains values. Clear it / revert scripts/e2e.ts and move values into .env.e2e (gitignored) or CI environment variables.",
   );
   process.exit(1);
 }
 
-const baseUrl = E2E_CONFIG.baseUrl.replace(/\/+$/, "");
-const verifyPath = E2E_CONFIG.verifyPath;
-const verifyHost = E2E_CONFIG.verifyHost.toLowerCase();
+function envFlag(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  const normalized = value.trim().toLowerCase();
+  return normalized === "1" || normalized === "true";
+}
+
+const config = {
+  baseUrl: process.env.E2E_BASE_URL ?? "",
+  verifyPath: process.env.E2E_VERIFY_PATH ?? "",
+  verifyHost: process.env.E2E_VERIFY_HOST ?? "",
+  authHmacSecret: process.env.E2E_AUTH_HMAC_SECRET ?? "",
+  argon2Pepper: process.env.E2E_ARGON2_PEPPER ?? "",
+  testPassword: process.env.E2E_TEST_PASSWORD ?? "",
+  protectionBypass: process.env.E2E_PROTECTION_BYPASS ?? "",
+  skipRateLimitTest: envFlag(process.env.E2E_SKIP_RATE_LIMIT_TEST),
+};
+
+const REQUIRED_ENV_KEYS = [
+  ["E2E_BASE_URL", config.baseUrl],
+  ["E2E_VERIFY_PATH", config.verifyPath],
+  ["E2E_VERIFY_HOST", config.verifyHost],
+  ["E2E_AUTH_HMAC_SECRET", config.authHmacSecret],
+  ["E2E_ARGON2_PEPPER", config.argon2Pepper],
+  ["E2E_TEST_PASSWORD", config.testPassword],
+] as const;
+
+const missingKeys = REQUIRED_ENV_KEYS.filter(
+  ([, value]) => value.trim() === "",
+).map(([key]) => key);
+if (missingKeys.length > 0) {
+  console.error(
+    `Missing E2E environment variables: ${missingKeys.join(", ")}. Set them in .env.e2e (gitignored) or CI env; see .env.example.`,
+  );
+  process.exit(1);
+}
+console.log(
+  "E2E config loaded from environment/.env.e2e; values must never be committed to the repository.",
+);
+
+const baseUrl = config.baseUrl.replace(/\/+$/, "");
+const verifyPath = config.verifyPath;
+const verifyHost = config.verifyHost.toLowerCase();
 let parsedBaseUrl: URL;
 try {
   parsedBaseUrl = new URL(baseUrl);
 } catch {
-  console.error("E2E_CONFIG.baseUrl must be a valid URL");
+  console.error("E2E_BASE_URL must be a valid URL");
   process.exit(1);
 }
 if (parsedBaseUrl.host.toLowerCase() !== verifyHost) {
   console.error(
-    `E2E_CONFIG.verifyHost (${verifyHost}) must equal the host of E2E_CONFIG.baseUrl (${parsedBaseUrl.host})`,
+    `E2E_VERIFY_HOST (${verifyHost}) must equal the host of E2E_BASE_URL (${parsedBaseUrl.host})`,
   );
   process.exit(1);
 }
 
-const hmacSecret = Buffer.from(E2E_CONFIG.authHmacSecret, "base64");
-const pepper = Buffer.from(E2E_CONFIG.argon2Pepper, "base64");
+const hmacSecret = Buffer.from(config.authHmacSecret, "base64");
+const pepper = Buffer.from(config.argon2Pepper, "base64");
 const targetUrl = `${baseUrl}/${verifyPath}`;
-const validHash = await argon2Hash(E2E_CONFIG.testPassword, {
+const validHash = await argon2Hash(config.testPassword, {
   memoryCost: 19456,
   timeCost: 2,
   parallelism: 1,
@@ -110,8 +140,8 @@ function buildSignedHeaders(
 
 function withBypass(headers: Record<string, string>): Record<string, string> {
   const result = { ...headers };
-  if (E2E_CONFIG.protectionBypass) {
-    result["x-vercel-protection-bypass"] = E2E_CONFIG.protectionBypass;
+  if (config.protectionBypass) {
+    result["x-vercel-protection-bypass"] = config.protectionBypass;
   }
   return result;
 }
@@ -143,7 +173,7 @@ function nextClientIp(): string {
 function bodyFor(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
     slug: "test-slug",
-    password: E2E_CONFIG.testPassword,
+    password: config.testPassword,
     passwordHash: validHash,
     clientIp: nextClientIp(),
     ...overrides,
@@ -426,7 +456,7 @@ await runCase("wrong hash segment length", async () => {
   );
 });
 
-if (!E2E_CONFIG.skipRateLimitTest) {
+if (!config.skipRateLimitTest) {
   await runCase("rate limit exceeded", async () => {
     const ip = "198.51.100.42";
     for (let i = 0; i < 10; i += 1) {
