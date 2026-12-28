@@ -24,7 +24,8 @@ import {
   type Errcode,
   type VerifyResponseBody,
 } from "./errors.js";
-import { StoreError, type VerifyStore } from "./store.js";
+import { logEvent } from "./log.js";
+import { StoreError, type RateLimitBlock, type VerifyStore } from "./store.js";
 
 const PASSWORD_PATTERN = new RegExp(
   `^[A-Za-z0-9!@#$%^&*]{1,${PASSWORD_MAX_LENGTH}}$`,
@@ -43,9 +44,11 @@ interface LogState {
   timestampAgeSeconds: number | null;
   nonceResult: "skipped" | "fresh" | "replayed";
   rateLimited: boolean;
+  rateLimitBlock: RateLimitBlock | null;
 }
 
 function logVerify(
+  startedAt: number,
   status: number,
   body: VerifyResponseBody,
   state: LogState,
@@ -54,19 +57,20 @@ function logVerify(
     ? "valid"
     : body.errcode === ERRCODES.INVALID_PASSWORD
       ? "invalid"
-      : "rejected";
-  console.log(
-    JSON.stringify({
-      event: "verify",
-      outcome,
-      errcode: body.errcode ?? null,
-      status,
-      clientIp: state.clientIp,
-      timestampAgeSeconds: state.timestampAgeSeconds,
-      nonceResult: state.nonceResult,
-      rateLimited: state.rateLimited,
-    }),
-  );
+      : status >= 500
+        ? "error"
+        : "rejected";
+  logEvent("info", "verify", {
+    outcome,
+    errcode: body.errcode ?? null,
+    status,
+    clientIp: state.clientIp,
+    timestampAgeSeconds: state.timestampAgeSeconds,
+    nonceResult: state.nonceResult,
+    rateLimited: state.rateLimited,
+    rateLimitBlock: state.rateLimitBlock,
+    durationMs: Math.round(performance.now() - startedAt),
+  });
 }
 
 function parseJson(
@@ -128,33 +132,37 @@ export function createApp(
 ): Hono {
   app.get("/", () => jsonResponse(200, { ok: true }));
 
+  const requestStarts = new WeakMap<object, number>();
+
   app.post(
     `/${config.verifyPath}`,
+    async (c, next) => {
+      requestStarts.set(c, performance.now());
+      await next();
+    },
     bodyLimit({
       maxSize: MAX_BODY_BYTES,
-      onError: () => {
-        const body: VerifyResponseBody = {
-          valid: false,
-          errcode: ERRCODES.INVALID_BODY,
-        };
-        logVerify(413, body, {
-          clientIp: null,
-          timestampAgeSeconds: null,
-          nonceResult: "skipped",
-          rateLimited: false,
+      onError: (c) => {
+        const startedAt = requestStarts.get(c) ?? performance.now();
+        logEvent("warn", "verify_rejected", {
+          reason: "body_too_large",
+          status: 413,
+          durationMs: Math.round(performance.now() - startedAt),
         });
         return errorResponse(413, ERRCODES.INVALID_BODY);
       },
     }),
     async (c) => {
+      const startedAt = performance.now();
       const state: LogState = {
         clientIp: null,
         timestampAgeSeconds: null,
         nonceResult: "skipped",
         rateLimited: false,
+        rateLimitBlock: null,
       };
       const finish = (status: number, body: VerifyResponseBody): Response => {
-        logVerify(status, body, state);
+        logVerify(startedAt, status, body, state);
         return jsonResponse(status, body);
       };
       const fail = (status: number, errcode: Errcode): Response =>
@@ -216,12 +224,17 @@ export function createApp(
           rateLimit = await store.checkRateLimit(clientIp ?? "unknown");
         } catch (error) {
           if (error instanceof StoreError) {
+            logEvent("warn", "store_error", {
+              store: "rate_limit",
+              errorName: error.name,
+            });
             return fail(503, ERRCODES.SERVICE_UNAVAILABLE);
           }
           throw error;
         }
         if (!rateLimit.allowed) {
           state.rateLimited = true;
+          state.rateLimitBlock = rateLimit.blockedBy ?? null;
           return fail(429, ERRCODES.RATE_LIMITED);
         }
 
@@ -230,6 +243,10 @@ export function createApp(
           nonceFresh = await store.consumeNonce(nonce, NONCE_TTL_SECONDS);
         } catch (error) {
           if (error instanceof StoreError) {
+            logEvent("warn", "store_error", {
+              store: "nonce",
+              errorName: error.name,
+            });
             return fail(503, ERRCODES.SERVICE_UNAVAILABLE);
           }
           throw error;
@@ -240,9 +257,6 @@ export function createApp(
         }
         state.nonceResult = "fresh";
 
-        if (!config.argon2Pepper) {
-          return fail(500, ERRCODES.PEPPER_CONFIG_ERROR);
-        }
         if (!parsedJson.ok) {
           return fail(400, ERRCODES.INVALID_BODY);
         }

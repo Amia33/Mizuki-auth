@@ -1,7 +1,15 @@
+import { logEvent } from "./log.js";
+
 export const TIMESTAMP_SKEW_SECONDS = 60;
 export const NONCE_TTL_SECONDS = 130;
+// Per-IP cap: generous for a human, caps online password guessing. The blog
+// edge limiter also enforces 5/min per IP+slug (UNLOCK_LIMITER).
 export const RATE_LIMIT_IP_PER_MIN = 10;
-export const RATE_LIMIT_GLOBAL_PER_MIN = 30;
+// Global cap: safety circuit breaker for Argon2/Upstash load, not an
+// anti-brute-force control. Exhausting it needs roughly 30 distinct IPs each
+// sending at their per-IP cap, and each request also passes Turnstile at the
+// blog edge.
+export const RATE_LIMIT_GLOBAL_PER_MIN = 300;
 export const MAX_BODY_BYTES = 4096;
 export const PASSWORD_MAX_LENGTH = 128;
 export const SLUG_MAX_LENGTH = 128;
@@ -23,11 +31,16 @@ export class ConfigError extends Error {
   }
 }
 
+function configError(message: string): ConfigError {
+  logEvent("error", "config_error", { message });
+  return new ConfigError(message);
+}
+
 export interface VerifierConfig {
   verifyPath: string;
   verifyHost: string;
   authHmacSecret: Buffer;
-  argon2Pepper: Buffer | null;
+  argon2Pepper: Buffer;
 }
 
 export function strictBase64Decode(value: string | undefined): Buffer | null {
@@ -63,25 +76,27 @@ export function readConfig(
 ): VerifierConfig {
   const verifyPath = env.VERIFY_PATH;
   if (!verifyPath || !VERIFY_PATH_PATTERN.test(verifyPath)) {
-    throw new ConfigError(
+    throw configError(
       `Invalid config: VERIFY_PATH must be a lowercase a-z0-9 segment (1-${VERIFY_PATH_MAX_LENGTH} chars)`,
     );
   }
   const verifyHost = env.VERIFY_HOST;
   if (!verifyHost || !validateVerifyHost(verifyHost)) {
-    throw new ConfigError(
+    throw configError(
       "Invalid config: VERIFY_HOST must be a lowercase host[:port] without scheme or path",
     );
   }
   const authHmacSecret = decodeBase64Secret(env.AUTH_HMAC_SECRET);
   if (!authHmacSecret) {
-    throw new ConfigError(
+    throw configError(
       `Invalid config: AUTH_HMAC_SECRET must be base64 of at least ${MIN_SECRET_BYTES} bytes`,
     );
   }
   const argon2Pepper = decodeBase64Secret(env.ARGON2_PEPPER);
   if (!argon2Pepper) {
-    console.error("Config error: ARGON2_PEPPER is missing or invalid");
+    throw configError(
+      `Invalid config: ARGON2_PEPPER must be base64 of at least ${MIN_SECRET_BYTES} bytes`,
+    );
   }
   return { verifyPath, verifyHost, authHmacSecret, argon2Pepper };
 }

@@ -1,6 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ConfigError,
+  RATE_LIMIT_GLOBAL_PER_MIN,
+  RATE_LIMIT_IP_PER_MIN,
   decodeBase64Secret,
   readConfig,
   strictBase64Decode,
@@ -97,6 +99,16 @@ describe("crypto", () => {
 });
 
 describe("config", () => {
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   const baseEnv = {
     VERIFY_PATH: "coroner5456",
     VERIFY_HOST: "example.test",
@@ -104,12 +116,17 @@ describe("config", () => {
     AUTH_HMAC_SECRET: SECRET_32.toString("base64"),
   };
 
+  it("uses calibrated rate limit constants", () => {
+    expect(RATE_LIMIT_IP_PER_MIN).toBe(10);
+    expect(RATE_LIMIT_GLOBAL_PER_MIN).toBe(300);
+  });
+
   it("accepts valid config", () => {
     const config = readConfig(baseEnv);
     expect(config.verifyPath).toBe("coroner5456");
     expect(config.verifyHost).toBe("example.test");
     expect(config.authHmacSecret.equals(SECRET_32)).toBe(true);
-    expect(config.argon2Pepper?.equals(PEPPER_32)).toBe(true);
+    expect(config.argon2Pepper.equals(PEPPER_32)).toBe(true);
   });
 
   it("accepts localhost with port as VERIFY_HOST", () => {
@@ -164,26 +181,27 @@ describe("config", () => {
     );
   });
 
-  it("marks missing/invalid pepper as config error without logging values", () => {
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      for (const value of [
-        undefined,
-        "",
-        "not base64!!",
-        Buffer.alloc(31, 1).toString("base64"),
-      ]) {
-        const config = readConfig({ ...baseEnv, ARGON2_PEPPER: value });
-        expect(config.argon2Pepper).toBeNull();
+  it("throws and logs safely for missing/invalid pepper", () => {
+    const shortPepper = Buffer.alloc(31, 1).toString("base64");
+    for (const value of [undefined, "", "not base64!!", shortPepper]) {
+      let thrown: unknown;
+      try {
+        readConfig({ ...baseEnv, ARGON2_PEPPER: value });
+      } catch (error) {
+        thrown = error;
       }
-      expect(errorSpy).toHaveBeenCalled();
-      for (const call of errorSpy.mock.calls) {
-        const text = call.map(String).join(" ");
-        expect(text).not.toContain(baseEnv.AUTH_HMAC_SECRET);
-        expect(text).not.toContain(PEPPER_32.toString("base64"));
-      }
-    } finally {
-      errorSpy.mockRestore();
+      expect(thrown).toBeInstanceOf(ConfigError);
+      const message = (thrown as Error).message;
+      expect(message).not.toContain(baseEnv.AUTH_HMAC_SECRET);
+      expect(message).not.toContain(PEPPER_32.toString("base64"));
+      if (value) expect(message).not.toContain(value);
+    }
+    expect(errorSpy).toHaveBeenCalled();
+    for (const call of errorSpy.mock.calls) {
+      const text = call.map(String).join(" ");
+      expect(text).not.toContain(baseEnv.AUTH_HMAC_SECRET);
+      expect(text).not.toContain(PEPPER_32.toString("base64"));
+      expect(text).not.toContain(shortPepper);
     }
   });
 

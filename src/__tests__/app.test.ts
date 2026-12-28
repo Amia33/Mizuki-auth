@@ -38,9 +38,11 @@ beforeAll(async () => {
 
 beforeEach(() => {
   logLines.length = 0;
-  vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
-    logLines.push(args.map((arg) => String(arg)).join(" "));
-  });
+  for (const method of ["log", "info", "warn", "error"] as const) {
+    vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+      logLines.push(args.map((arg) => String(arg)).join(" "));
+    });
+  }
 });
 
 afterEach(() => {
@@ -402,18 +404,6 @@ describe("app routes", () => {
     );
   });
 
-  it("returns PEPPER_CONFIG_ERROR when pepper is missing or invalid", async () => {
-    const app = createApp(
-      makeConfig({ argon2Pepper: null }),
-      createMemoryStore({ ipLimit: 1000, globalLimit: 1000 }),
-    );
-    await expectErrorResponse(
-      await sendSigned(app, makeBody()),
-      500,
-      "PEPPER_CONFIG_ERROR",
-    );
-  });
-
   it("rejects unsupported or malformed password hashes before verify", async () => {
     const app = makeApp();
 
@@ -537,6 +527,7 @@ describe("app routes", () => {
     expect(logLines.length).toBe(2);
     const first = JSON.parse(logLines[0]) as Record<string, unknown>;
     expect(first).toMatchObject({
+      level: "info",
       event: "verify",
       outcome: "valid",
       errcode: null,
@@ -544,10 +535,14 @@ describe("app routes", () => {
       clientIp: "203.0.113.10",
       nonceResult: "fresh",
       rateLimited: false,
+      rateLimitBlock: null,
     });
     expect(typeof first.timestampAgeSeconds).toBe("number");
+    expect(typeof first.durationMs).toBe("number");
 
     const second = JSON.parse(logLines[1]) as Record<string, unknown>;
+    expect(second.level).toBe("info");
+    expect(second.event).toBe("verify");
     expect(second.outcome).toBe("invalid");
     expect(second.errcode).toBe("INVALID_PASSWORD");
 
@@ -564,6 +559,89 @@ describe("app routes", () => {
       expect(allLogs).not.toContain(sensitive);
     }
     expect(allLogs).toContain("203.0.113.10");
+  });
+
+  it("logs compact verify_rejected for oversized bodies without sensitive values", async () => {
+    const app = makeApp();
+    const raw = "x".repeat(MAX_BODY_BYTES + 1);
+    const headers = makeHeaders(raw);
+    const nonce = headers["x-verify-nonce"];
+    const signature = headers["x-verify-signature"];
+    await expectErrorResponse(
+      await send(app, raw, headers),
+      413,
+      "INVALID_BODY",
+    );
+
+    expect(logLines.length).toBe(1);
+    const event = JSON.parse(logLines[0]) as Record<string, unknown>;
+    expect(event).toMatchObject({
+      level: "warn",
+      event: "verify_rejected",
+      reason: "body_too_large",
+      status: 413,
+    });
+    expect(typeof event.durationMs).toBe("number");
+    expect(event).not.toHaveProperty("clientIp");
+    const allLogs = logLines.join("\n");
+    for (const sensitive of [
+      PASSWORD,
+      validHash,
+      PEPPER_B64,
+      HMAC_SECRET_B64,
+      nonce,
+      signature,
+      "x".repeat(64),
+    ]) {
+      expect(allLogs).not.toContain(sensitive);
+    }
+  });
+
+  it("logs store errors with store and error name", async () => {
+    const rateLimitApp = makeApp({ store: { failRateLimit: true } });
+    await expectErrorResponse(
+      await sendSigned(rateLimitApp, makeBody()),
+      503,
+      "SERVICE_UNAVAILABLE",
+    );
+    const rateLimitEvents = logLines.map(
+      (line) => JSON.parse(line) as Record<string, unknown>,
+    );
+    const rateLimitStoreError = rateLimitEvents.find(
+      (event) => event.event === "store_error",
+    );
+    expect(rateLimitStoreError).toMatchObject({
+      level: "warn",
+      store: "rate_limit",
+      errorName: "StoreError",
+    });
+    const rateLimitVerify = rateLimitEvents.find(
+      (event) => event.event === "verify",
+    );
+    expect(rateLimitVerify).toMatchObject({
+      outcome: "error",
+      errcode: "SERVICE_UNAVAILABLE",
+      status: 503,
+    });
+
+    logLines.length = 0;
+    const nonceApp = makeApp({ store: { failNonce: true } });
+    await expectErrorResponse(
+      await sendSigned(nonceApp, makeBody()),
+      503,
+      "SERVICE_UNAVAILABLE",
+    );
+    const nonceEvents = logLines.map(
+      (line) => JSON.parse(line) as Record<string, unknown>,
+    );
+    const nonceStoreError = nonceEvents.find(
+      (event) => event.event === "store_error",
+    );
+    expect(nonceStoreError).toMatchObject({
+      level: "warn",
+      store: "nonce",
+      errorName: "StoreError",
+    });
   });
 });
 
