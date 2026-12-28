@@ -1,7 +1,7 @@
 {
   "name": "Mizuki-auth",
   "type": "module",
-  "version": "26.12.26",
+  "version": "26.12.28",
   "packageManager": "pnpm@12.31.0",
   "lint-staged": {
     "*.{js,mjs,cjs,ts,mts,cts}": [
@@ -24,7 +24,7 @@
     "@upstash/ratelimit": "^2.2.4",
     "@upstash/redis": "^1.41.1",
     "argon2": "^0.45.3",
-    "hono": "^5.0.5"
+    "hono": "^5.0.6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
